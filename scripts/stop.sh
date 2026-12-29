@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# 停止由 scripts/start.sh 启动的服务（依据 data/server.pid）
+# 停止由 scripts/start.sh 启动的服务（依据 data_dir/server.pid）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-DATA_DIR="${AUDIO2SRT_DATA_DIR:-$PWD/data}"
+PY=".venv/bin/python"
+if [ -x "$PY" ]; then
+  DATA_DIR="$("$PY" -c 'from app.core.config import get_settings; print(get_settings().data_dir)')"
+else
+  DATA_DIR="$PWD/data"
+fi
 PID_FILE="$DATA_DIR/server.pid"
 
 if [ ! -f "$PID_FILE" ]; then

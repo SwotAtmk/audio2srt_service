@@ -25,7 +25,7 @@ audio2srt_service/
 │   │   ├── transcriptions.py      # 上传/查询/下载接口
 │   │   └── system.py              # 健康检查、配置、模型信息
 │   ├── core/
-│   │   ├── config.py              # 环境变量配置
+│   │   ├── config.py              # config.yml 配置加载
 │   │   ├── errors.py              # 错误码与统一异常
 │   │   ├── ffmpeg.py              # ffmpeg/ffprobe 定位、音频归一化
 │   │   └── formats.py             # 支持的音/视频扩展名
@@ -34,12 +34,14 @@ audio2srt_service/
 │   │   └── system.py              # 系统接口响应结构
 │   └── services/
 │       ├── audio_extractor.py     # 格式校验 + 音频准备
-│       ├── model_manager.py       # 模型路径/下载状态/单例缓存
+│       ├── model_manager.py       # Whisper 模型路径/下载状态/单例缓存
+│       ├── diarization.py         # pyannote 说话人分离 / ModelScope 自动下载 / 单例
+│       ├── speaker_merge.py       # 字幕段与说话人时间段重叠合并
 │       ├── transcriber.py         # openai-whisper 封装
 │       ├── srt_writer.py          # SRT 渲染、输出命名与占位
 │       ├── task_store.py          # 内存索引 + JSON 落盘
 │       └── pipeline.py            # 上传落盘、排队、后台执行
-├── tests/                         # pytest 测试（29 个用例）
+├── tests/                         # pytest 测试（40 个用例）
 ├── data/                          # 运行时数据（自动创建）
 │   ├── uploads/                   # 上传文件（默认处理完即删除）
 │   ├── srt/                       # 生成的 SRT
@@ -61,13 +63,14 @@ source .venv/bin/activate
 
 pip install -r requirements.txt
 # openai-whisper 会安装 torch，首次安装体积较大
+# pyannote.audio / modelscope / soundfile 用于 type=2 多人说话人分离
 ```
 
 ### 2.2 准备 ffmpeg
 
 查找优先级（与桌面端一致）：
 
-1. 环境变量 `FFMPEG_PATH`
+1. `config.yml` 中的 `paths.ffmpeg_path`
 2. 项目内置 `assets/ffmpeg/{mac,win,linux}/ffmpeg`
 3. 系统 `PATH`
 
@@ -96,6 +99,12 @@ curl -L -o ~/.audio2srt/models/large-v3.pt \
   https://openaipublic.azureedge.net/main/whisper/models/e5b1a55b89c1367dacf97e3e19bfd829a01529dbfdeefa8caeb59b3f1b81dadb/large-v3.pt
 ```
 
+多人说话人分离模型（仅 `type=2` 使用，约 33MB）无需手动下载：首次执行时服务会通过
+ModelScope SDK 自动下载 `pyannote/speaker-diarization-community-1` 到
+`~/.audio2srt/models/pyannote-speaker-diarization-community-1`
+（可通过 `config.yml` 的 `paths.diarization_model_dir` 修改），之后复用本地目录离线加载。
+ModelScope 模型页：<https://www.modelscope.cn/models/pyannote/speaker-diarization-community-1>
+
 ### 2.4 启动服务
 
 以根目录 `main.py` 为唯一入口：
@@ -103,27 +112,40 @@ curl -L -o ~/.audio2srt/models/large-v3.pt \
 ```bash
 cd /Users/liujiaming/PycharmProjects/audio2srt_service
 source .venv/bin/activate
-python main.py                  # 默认 http://127.0.0.1:8000
+cp config.yml.example config.yml   # 首次使用，按需修改
+python main.py                     # 默认 http://127.0.0.1:8000
 ```
 
-可选参数（均可用同名环境变量替代）：
+配置统一写在 `config.yml`（已 gitignore，模板见 `config.yml.example`）：
 
-| 参数 | 环境变量 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `--host` | `HOST` | `127.0.0.1` | 局域网访问用 `0.0.0.0` |
-| `--port` | `PORT` | `8000` | 监听端口 |
-| `--reload` | `AUDIO2SRT_RELOAD` | 关闭 | 开发热重载 |
-| — | `AUDIO2SRT_LOG_LEVEL` | `info` | 日志级别 |
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `server.host` | `127.0.0.1` | 监听地址，局域网访问用 `0.0.0.0` |
+| `server.port` | `8000` | 监听端口 |
+| `server.reload` | `false` | 开发热重载 |
+| `server.log_level` | `info` | 日志级别 |
+| `paths.data_dir` | `data` | 上传、SRT、任务元数据根目录（相对路径以项目根目录为基准） |
+| `paths.model_dir` | `~/.audio2srt/models` | `.pt` 模型目录 |
+| `paths.ffmpeg_path` | 空 | 指定 ffmpeg 可执行文件 |
+| `paths.ffprobe_path` | 空 | 指定 ffprobe（缺省时探测为可选能力） |
+| `paths.whisper_site` | 空 | 可选，复用外部 whisper/torch 的 site-packages（仅 `scripts/start.sh` 使用） |
+| `transcription.default_model` | `large-v3-turbo` | 请求未指定模型时使用 |
+| `transcription.max_upload_mb` | `500` | 单文件大小上限 |
+| `transcription.max_workers` | `1` | 后台转写线程数（建议保持 1） |
+| `transcription.model_device` | 空（whisper 自动选择） | `cpu` / `cuda` |
+| `transcription.keep_uploads` | `false` | 是否保留已处理的上传文件 |
+
+命令行参数可临时覆盖配置文件中的对应项：
 
 ```bash
 python main.py --host 0.0.0.0 --port 8123
-PORT=8123 python main.py --reload
+python main.py --reload
 ```
 
 后台常驻启动与停止：
 
 ```bash
-nohup python main.py --host 127.0.0.1 --port 8000 > data/server.log 2>&1 &
+nohup python main.py > data/server.log 2>&1 &
 echo $! > data/server.pid
 
 cat data/server.pid              # 查看 pid
@@ -131,9 +153,9 @@ kill $(cat data/server.pid)      # 停止
 # 或使用脚本：scripts/stop.sh
 ```
 
-`scripts/start.sh` 是等价包装：会自动写 `data/server.pid`，并在 `.venv` 缺少
-`openai-whisper` 时尝试复用 `../audio2srt/.venv/.../site-packages`
-（可用 `AUDIO2SRT_WHISPER_SITE` 指定），适合快速本地启动：
+`scripts/start.sh` 是等价包装：会自动写 `<data_dir>/server.pid`，并在 `.venv` 缺少
+`openai-whisper` 时尝试复用 `config.yml` 中 `paths.whisper_site` 指定的环境
+（留空则回退到 `../audio2srt/.venv/.../site-packages`），适合快速本地启动：
 
 ```bash
 nohup scripts/start.sh > data/server.log 2>&1 &
@@ -142,21 +164,6 @@ scripts/stop.sh
 
 本项目 `.venv` 已按 `requirements.txt` 安装齐依赖（`openai-whisper 20250625`
 + `torch 2.15.0`，约 984 MB），正常情况下无需复用外部环境。
-
-### 2.5 环境变量
-
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `AUDIO2SRT_MODEL_DIR` | `~/.audio2srt/models` | `.pt` 模型目录 |
-| `AUDIO2SRT_DATA_DIR` | `<项目根>/data` | 上传、SRT、任务元数据根目录 |
-| `AUDIO2SRT_DEFAULT_MODEL` | `large-v3-turbo` | 请求未指定模型时使用 |
-| `AUDIO2SRT_MAX_UPLOAD_MB` | `500` | 单文件大小上限 |
-| `AUDIO2SRT_MAX_WORKERS` | `1` | 后台转写线程数（建议保持 1） |
-| `AUDIO2SRT_MODEL_DEVICE` | 空（whisper 自动选择） | `cpu` / `cuda` |
-| `AUDIO2SRT_KEEP_UPLOADS` | `false` | 是否保留已处理的上传文件 |
-| `AUDIO2SRT_LOG_LEVEL` | `INFO` | 日志级别 |
-| `FFMPEG_PATH` | 空 | 指定 ffmpeg 可执行文件 |
-| `FFPROBE_PATH` | 空 | 指定 ffprobe（缺省时探测为可选能力） |
 
 ---
 
@@ -171,9 +178,10 @@ scripts/stop.sh
 | 音频处理 | 仅视频用 ffmpeg 提取；音频直接交给 whisper | 所有输入统一转成 16 kHz 单声道 WAV | 输入一致、提前暴露坏文件、错误可归类 |
 | 输出命名 | 与输入同名 `.srt`；重名加 6 位随机字符 | 沿用规则；只接受文件名，不接受路径 | 防止路径穿越/任意写文件；保留用户熟悉的命名体验 |
 | 任务执行 | PySide6 `QThread` + Qt 信号 | FastAPI + 线程池 + 任务落盘 + 轮询 | 无 UI 依赖，可横向扩展为独立 worker |
-| 配置 | `~/.audio2srt/config.json` | 环境变量 | 适合容器化/多环境部署 |
+| 配置 | `~/.audio2srt/config.json` | `config.yml`（模板 `config.yml.example`） | 适合容器化/多环境部署，配置文件已 gitignore |
 | 进度 | 回调在 `transcribe` 返回后才遍历段落，实际是"假进度" | 阶段式进度（见 6.1） | whisper 同步接口没有逐段回调，如实标注粒度 |
-| 模型下载 | GUI 内置下载器 | 不提供下载接口，给出 curl 命令 | 避免服务端隐式拉取大文件；运维可控 |
+| 模型下载 | GUI 内置下载器 | Whisper 不提供下载接口，给出 curl 命令；说话人分离模型首次 `type=2` 自动从 ModelScope 下载 | Whisper 体积大需运维可控；分离模型仅约 33MB，自动下载降低使用门槛 |
+| 多人说话人分离 | 无 | `type=2` 时 pyannote.audio 分离说话人 + Whisper 转写 + 时间重叠合并 | 在不影响现有 `type=1` 链路的前提下支持会议/访谈等多人场景 |
 
 另一处小改进：桌面端 SRT 毫秒是直接截断浮点，这里改为先四舍五入到毫秒再拆分，
 避免 `1.999s` 这类值出现毫秒误差。
@@ -187,7 +195,7 @@ scripts/stop.sh
 | `GET` | `/health` | 健康检查（ffmpeg、模型目录、已加载模型、队列并发） |
 | `GET` | `/api/v1/config` | 服务配置（路径、限制、支持的格式、模型档位） |
 | `GET` | `/api/v1/models` | 模型清单（是否下载、是否已加载、大小、下载地址） |
-| `POST` | `/api/v1/transcriptions` | 上传音/视频，创建异步转写任务（202） |
+| `POST` | `/api/v1/transcriptions` | 上传音/视频，创建异步转写任务（202）；`type=1` 普通转写（默认），`type=2` 多人说话人分离 |
 | `GET` | `/api/v1/transcriptions` | 列出最近任务 |
 | `GET` | `/api/v1/transcriptions/{task_id}` | 查询任务状态与结果 |
 | `GET` | `/api/v1/transcriptions/{task_id}/srt` | 下载 SRT（仅 completed 状态） |
@@ -325,6 +333,10 @@ curl -s http://127.0.0.1:8000/api/v1/models
 | `model` | 否 | string | `large-v3-turbo`（极速版，默认）或 `large-v3`（专业版） |
 | `language` | 否 | string | `auto` 或留空=自动检测；也可传 `zh`/`en`/`ja` 等 |
 | `output_filename` | 否 | string | 自定义 SRT 文件名，不含路径；可省略 `.srt` |
+| `type` | 否 | int | 转写类型：`1`=普通转写（默认，不传等价于 1）；`2`=多人说话人分离转写；其他值返回 422 |
+| `num_speakers` | 否 | int | 仅 `type=2`：精确指定说话人数量（1–16），优先于 min/max |
+| `min_speakers` | 否 | int | 仅 `type=2`：说话人数量下界（1–16）。音色相似自动聚类只分出 1 人时，传 2 可强制分离 |
+| `max_speakers` | 否 | int | 仅 `type=2`：说话人数量上界（1–16） |
 
 响应 `202 Accepted`：
 
@@ -332,6 +344,7 @@ curl -s http://127.0.0.1:8000/api/v1/models
 {
   "task_id": "6231c14790494610afca98db3e4f2577",
   "status": "queued",
+  "type": 1,
   "model": "large-v3-turbo",
   "language": null,
   "original_filename": "test_speech.m4a",
@@ -361,6 +374,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
   -F "model=large-v3" \
   -F "language=zh" \
   -F "output_filename=会议记录"
+
+# 多人说话人分离转写（type=2）
+curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
+  -F "file=@meeting.mp3" \
+  -F "type=2"
 ```
 
 说明：
@@ -369,7 +387,25 @@ curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
   不会白白接收大文件。
 - 默认输出名取输入文件主名 + `.srt`；`data/srt` 下已有同名文件时自动追加 6 位随机字符，
   例如 `test_speech_jvh2ck.srt`（已实测）。
-- 上传文件在任务结束后默认删除（`AUDIO2SRT_KEEP_UPLOADS=1` 可保留）。
+- 上传文件在任务结束后默认删除（`config.yml` 中 `transcription.keep_uploads: true` 可保留）。
+- `type=2` 流程：ffmpeg 提取 16kHz 单声道 WAV → pyannote.audio 输出说话人时间段 →
+  Whisper 转写文本与时间戳 → 每个 Whisper 字幕段归属到重叠时长最长的说话人 →
+  写 SRT。保留 Whisper 原起止时间，文本前加 `[SPEAKER_xx] ` 前缀；若字幕段与所有
+  说话人时间段都没有重叠，标注 `[UNKNOWN]`。SRT 示例：
+
+  ```srt
+  1
+  00:00:00,000 --> 00:00:12,000
+  [SPEAKER_00] 你好……
+
+  2
+  00:00:12,000 --> 00:00:18,000
+  [SPEAKER_01] 我这边准备好了……
+  ```
+
+- 说话人数量由 pyannote 自动聚类决定；对话双方音色相似或背景音乐干扰时可能只聚出
+  1 人，此时可用 `min_speakers`/`num_speakers` 强制指定。注意：强制指定人数时，
+  极短的单独发言（如一句插话）也可能被并入相邻说话人。
 
 ### 5.5 查询任务
 
@@ -385,6 +421,7 @@ curl -s http://127.0.0.1:8000/api/v1/transcriptions/6231c14790494610afca98db3e4f
 {
   "task_id": "6231c14790494610afca98db3e4f2577",
   "status": "transcribing",
+  "type": 1,
   "progress": 15,
   "audio_duration_seconds": 6.641,
   "segment_count": null,
@@ -400,6 +437,7 @@ curl -s http://127.0.0.1:8000/api/v1/transcriptions/6231c14790494610afca98db3e4f
 {
   "task_id": "6231c14790494610afca98db3e4f2577",
   "status": "completed",
+  "type": 1,
   "progress": 100,
   "audio_duration_seconds": 6.641,
   "segment_count": 1,
@@ -484,6 +522,9 @@ queued → extracting → transcribing → writing → completed
 （桌面端看似有进度回调，实际是转写结束后才遍历段落），因此转写阶段进度停留在 15，
 通过 `status` 与 `audio_duration_seconds` 让客户端自行估算。
 
+`type=2` 不新增任务状态：说话人分离与 Whisper 转写都在 `transcribing` 阶段内完成
+（进度停留在 15），随后进入 `writing` 写 SRT。
+
 ### 6.2 为什么选"异步任务 + 轮询"而不是同步长请求
 
 1. **耗时不可控**：本机 large-v3-turbo 处理 6.6 秒音频（含首次模型加载）约 12 秒；
@@ -501,11 +542,13 @@ Celery/RQ + Redis，`TaskStore` 换成 Redis/PostgreSQL，接口层保持不变�
 
 ### 6.3 并发控制
 
-- 默认 `AUDIO2SRT_MAX_WORKERS=1`：whisper 是 CPU/GPU 密集型，单 worker 最稳，也避免
+- 默认 `transcription.max_workers: 1`：whisper 是 CPU/GPU 密集型，单 worker 最稳，也避免
   同一模型实例被多线程同时推理。
 - 即使调大 worker，`ModelManager` 仍按模型维度提供推理锁，保证同一模型串行推理。
 - 模型实例进程内单例：同一模型的第二次请求直接复用已加载模型（实测第二个任务耗时
   从 ~12 秒降到 ~6 秒，正是音频本身的转写时间）。
+- 说话人分离模型同样由 `DiarizationManager` 单例缓存并持有独立推理锁，与 Whisper
+  的推理锁互不影响。
 
 ---
 
@@ -519,14 +562,17 @@ Celery/RQ + Redis，`TaskStore` 换成 Redis/PostgreSQL，接口层保持不变�
 | 409 | `MODEL_NOT_DOWNLOADED` | 模型 `.pt` 不存在（含下载中断） | `模型 large-v3（专业版）未下载，请先下载到 ...` |
 | 409 | `TASK_NOT_COMPLETED` | 任务未完成就下载 SRT | `任务尚未完成，当前状态: transcribing` |
 | 410 | `OUTPUT_NOT_FOUND` | SRT 文件已被清理 | `SRT 文件已不存在（可能被清理）` |
-| 413 | `FILE_TOO_LARGE` | 超过 `AUDIO2SRT_MAX_UPLOAD_MB` | `文件超过大小限制 500 MB` |
+| 413 | `FILE_TOO_LARGE` | 超过 `transcription.max_upload_mb` | `文件超过大小限制 500 MB` |
 | 415 | `UNSUPPORTED_FORMAT` | 扩展名不在白名单 | `不支持的文件格式: .txt` |
 | 422 | `INVALID_REQUEST` | 缺少 `file`、空文件、表单校验失败 | `上传文件为空` |
 | 422 | `AUDIO_EXTRACTION_FAILED` | ffmpeg 解码失败（损坏/伪装扩展名） | `ffmpeg 音频提取失败，文件可能已损坏...` |
 | 500 | `MODEL_LOAD_FAILED` | 模型文件损坏、torch/whisper 导入失败 | `模型 large-v3-turbo 加载失败: ...` |
 | 500 | `TRANSCRIPTION_FAILED` | 转写运行期异常、无可用推理设备等 | `转写失败: ...` |
+| 500 | `DIARIZATION_MODEL_DOWNLOAD_FAILED` | `type=2` 从 ModelScope 下载说话人分离模型失败或文件不完整 | `说话人分离模型下载失败: ...` |
+| 500 | `DIARIZATION_MODEL_LOAD_FAILED` | 缺少 pyannote.audio/modelscope 依赖、分离模型加载或设备迁移失败 | `无法导入 pyannote.audio，请先执行 pip install -r requirements.txt` |
+| 500 | `DIARIZATION_FAILED` | `type=2` 说话人分离推理运行期异常 | `说话人分离失败: ...` |
 | 500 | `SERVICE_INTERRUPTED` | 服务重启导致任务中断 | `服务重启，任务被中断，请重新提交` |
-| 503 | `FFMPEG_NOT_FOUND` | 三处查找均失败 | `未找到 ffmpeg，请安装 ffmpeg 或设置 FFMPEG_PATH ...` |
+| 503 | `FFMPEG_NOT_FOUND` | 三处查找均失败 | `未找到 ffmpeg，请安装 ffmpeg 或在 config.yml 的 paths.ffmpeg_path 中指定 ...` |
 
 注意：
 
@@ -646,7 +692,7 @@ SRT 实际内容：
 5. **输出目录固定**：不接受任意输出路径（安全取舍）；如确需自定义目录，可增加
    白名单目录配置，而不是放开绝对路径。
 6. **CPU 上 FP16 提示**：日志中的 `FP16 is not supported on CPU; using FP32 instead`
-   是 whisper 的正常警告，不影响结果；有 CUDA 时可用 `AUDIO2SRT_MODEL_DEVICE=cuda`。
+   是 whisper 的正常警告，不影响结果；有 CUDA 时可在 `config.yml` 中设置 `transcription.model_device: cuda`。
 
 ---
 

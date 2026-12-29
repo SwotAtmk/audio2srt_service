@@ -1,24 +1,23 @@
 """ffmpeg 定位与音频归一化。
 
 查询优先级与桌面端保持一致：
-1. 环境变量 ``FFMPEG_PATH``
+1. config.yml 中 ``paths.ffmpeg_path``
 2. 项目内置 ``assets/ffmpeg/{mac,win,linux}/ffmpeg``
 3. 系统 PATH
 
 差异说明：桌面端在 ``FFMPEG_PATH`` 无效时会静默回退到内置或系统 ffmpeg；
-服务端选择直接报错，避免"看起来能跑、实际用错版本"的问题。
+服务端配置了 ``paths.ffmpeg_path`` 但文件不存在时直接报错，避免"看起来能跑、实际用错版本"的问题。
 """
 
 from __future__ import annotations
 
-import os
 import platform
 import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-from app.core.config import PROJECT_ROOT
+from app.core.config import PROJECT_ROOT, get_settings
 from app.core.errors import ApiError, ErrorCode
 
 BUNDLED_DIR = PROJECT_ROOT / "assets" / "ffmpeg"
@@ -36,11 +35,9 @@ def _bundled_candidates() -> list[Path]:
 
 def _find_ffmpeg_silently() -> str | None:
     """不抛异常地查找 ffmpeg，供 ffprobe 等可选能力使用。"""
-    env_path = os.environ.get("FFMPEG_PATH")
-    if env_path:
-        path = Path(env_path).expanduser()
-        if path.is_file():
-            return str(path)
+    configured = get_settings().ffmpeg_path
+    if configured and configured.is_file():
+        return str(configured)
     for candidate in _bundled_candidates():
         if candidate.is_file():
             return str(candidate)
@@ -49,15 +46,14 @@ def _find_ffmpeg_silently() -> str | None:
 
 def get_ffmpeg_path() -> str:
     """返回可用的 ffmpeg 可执行文件路径，找不到时抛 FFMPEG_NOT_FOUND(503)。"""
-    env_path = os.environ.get("FFMPEG_PATH")
-    if env_path:
-        path = Path(env_path).expanduser()
-        if path.is_file():
-            return str(path)
+    configured = get_settings().ffmpeg_path
+    if configured is not None:
+        if configured.is_file():
+            return str(configured)
         raise ApiError(
             ErrorCode.FFMPEG_NOT_FOUND,
-            f"FFMPEG_PATH 指向的文件不存在: {path}",
-            details={"ffmpeg_path_env": env_path},
+            f"config.yml 中 paths.ffmpeg_path 指向的文件不存在: {configured}",
+            details={"ffmpeg_path": str(configured)},
         )
 
     for candidate in _bundled_candidates():
@@ -70,16 +66,16 @@ def get_ffmpeg_path() -> str:
 
     raise ApiError(
         ErrorCode.FFMPEG_NOT_FOUND,
-        "未找到 ffmpeg，请安装 ffmpeg 或设置 FFMPEG_PATH 环境变量（macOS: brew install ffmpeg）",
+        "未找到 ffmpeg，请安装 ffmpeg 或在 config.yml 的 paths.ffmpeg_path 中指定（macOS: brew install ffmpeg）",
         details={"checked": [str(p) for p in _bundled_candidates()], "path_lookup": "ffmpeg"},
     )
 
 
 def get_ffprobe_path() -> str | None:
     """返回 ffprobe 路径；缺失时返回 None（时长探测属于可选能力）。"""
-    env_path = os.environ.get("FFPROBE_PATH")
-    if env_path and Path(env_path).expanduser().is_file():
-        return str(Path(env_path).expanduser())
+    configured = get_settings().ffprobe_path
+    if configured is not None:
+        return str(configured) if configured.is_file() else None
 
     ffmpeg = _find_ffmpeg_silently()
     if ffmpeg:

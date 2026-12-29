@@ -9,12 +9,16 @@ __pycache__/
 venv/
 env/
 
+# 本地配置（模板见 config.yml.example）
+config.yml
+
 # 运行时数据：日志、pid、上传文件、SRT 输出、任务元数据
 data/
 models/
 
-# 本地中间产物（测试音频/视频、截图、脚本草稿）
-2026-11-06/audio2srt-api/work/
+# 本地中间产物（测试音频/视频、截图、脚本草稿、AI 工作文档）
+2026-11-06/
+.trae/
 .screenshots/
 
 # 音视频测试素材

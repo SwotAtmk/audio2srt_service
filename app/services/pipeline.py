@@ -18,8 +18,9 @@ from app.core import ffmpeg
 from app.core.config import Settings
 from app.core.errors import ApiError, ErrorCode
 from app.core.formats import get_extension
-from app.schemas.task import ErrorInfo, TaskRecord, TaskStatus
-from app.services import audio_extractor, srt_writer, transcriber
+from app.schemas.task import ErrorInfo, TaskRecord, TaskStatus, TranscriptionType
+from app.services import audio_extractor, diarization, srt_writer, speaker_merge, transcriber
+from app.services.diarization import DiarizationManager
 from app.services.model_manager import ModelManager
 from app.services.task_store import TaskStore, utc_now
 
@@ -38,10 +39,17 @@ PROGRESS_BY_STATUS = {
 
 
 class TranscriptionPipeline:
-    def __init__(self, settings: Settings, store: TaskStore, model_manager: ModelManager):
+    def __init__(
+        self,
+        settings: Settings,
+        store: TaskStore,
+        model_manager: ModelManager,
+        diarization_manager: DiarizationManager,
+    ):
         self._settings = settings
         self._store = store
         self._model_manager = model_manager
+        self._diarization_manager = diarization_manager
         self._executor = ThreadPoolExecutor(
             max_workers=settings.max_workers,
             thread_name_prefix="audio2srt-worker",
@@ -54,6 +62,10 @@ class TranscriptionPipeline:
         model_name: str | None,
         language: str | None,
         output_filename: str | None,
+        transcription_type: TranscriptionType = TranscriptionType.STANDARD,
+        num_speakers: int | None = None,
+        min_speakers: int | None = None,
+        max_speakers: int | None = None,
     ) -> TaskRecord:
         original_name = upload.filename or ""
 
@@ -97,8 +109,12 @@ class TranscriptionPipeline:
         record = TaskRecord(
             task_id=task_id,
             status=TaskStatus.QUEUED,
+            type=transcription_type,
             model=target_model,
             language=normalized_language,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
             original_filename=original_name,
             stored_filename=stored_filename,
             output_filename=output_path.name,
@@ -108,8 +124,9 @@ class TranscriptionPipeline:
         self._store.create(record)
         self._executor.submit(self._run, task_id)
         logger.info(
-            "任务已入队 task_id=%s model=%s file=%s size=%d bytes",
+            "任务已入队 task_id=%s type=%s model=%s file=%s size=%d bytes",
             task_id,
+            transcription_type.value,
             target_model,
             original_name,
             destination.stat().st_size,
@@ -161,10 +178,30 @@ class TranscriptionPipeline:
                 progress=PROGRESS_BY_STATUS[TaskStatus.TRANSCRIBING],
                 audio_duration_seconds=duration,
             )
-            result = transcriber.transcribe_audio(
-                temp_audio, record.model, record.language, self._model_manager
-            )
-            segments = result["segments"]
+            if record.type == TranscriptionType.SPEAKER_DIARIZATION:
+                turns = diarization.diarize(
+                    temp_audio,
+                    self._diarization_manager,
+                    num_speakers=record.num_speakers,
+                    min_speakers=record.min_speakers,
+                    max_speakers=record.max_speakers,
+                )
+                speakers = {turn["speaker"] for turn in turns}
+                logger.info(
+                    "说话人分离完成 task_id=%s turns=%d speakers=%d",
+                    task_id,
+                    len(turns),
+                    len(speakers),
+                )
+                result = transcriber.transcribe_audio(
+                    temp_audio, record.model, record.language, self._model_manager
+                )
+                segments = speaker_merge.assign_speakers(result["segments"], turns)
+            else:
+                result = transcriber.transcribe_audio(
+                    temp_audio, record.model, record.language, self._model_manager
+                )
+                segments = result["segments"]
 
             self._store.update(
                 task_id,

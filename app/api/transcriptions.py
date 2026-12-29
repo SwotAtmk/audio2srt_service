@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.core.errors import ApiError, ErrorCode
-from app.schemas.task import TaskResponse, TaskStatus
+from app.schemas.task import TaskResponse, TaskStatus, TranscriptionType
 from app.services.pipeline import TranscriptionPipeline
 from app.services.task_store import TaskStore
 
@@ -36,8 +36,35 @@ async def create_transcription(
     model: Annotated[str | None, Form(description="模型档位：large-v3-turbo(极速版) / large-v3(专业版)")] = None,
     language: Annotated[str | None, Form(description="语言代码，如 zh/en/ja；auto 或留空为自动检测")] = None,
     output_filename: Annotated[str | None, Form(description="自定义 SRT 文件名（不含路径），可省略 .srt 后缀")] = None,
+    transcription_type: Annotated[
+        int,
+        Form(
+            alias="type",
+            ge=1,
+            le=2,
+            description="转写类型：1=普通转写（默认），2=多人说话人分离转写",
+        ),
+    ] = 1,
+    num_speakers: Annotated[
+        int | None, Form(ge=1, le=16, description="（仅 type=2）精确指定说话人数量")
+    ] = None,
+    min_speakers: Annotated[
+        int | None, Form(ge=1, le=16, description="（仅 type=2）说话人数量下界")
+    ] = None,
+    max_speakers: Annotated[
+        int | None, Form(ge=1, le=16, description="（仅 type=2）说话人数量上界")
+    ] = None,
 ) -> TaskResponse:
-    record = await _pipeline(request).submit(file, model, language, output_filename)
+    record = await _pipeline(request).submit(
+        file,
+        model,
+        language,
+        output_filename,
+        TranscriptionType(transcription_type),
+        num_speakers,
+        min_speakers,
+        max_speakers,
+    )
     return TaskResponse.from_record(record)
 
 

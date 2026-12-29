@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
+from app.core import config as config_module
 from app.core.config import get_settings
 
 
@@ -16,12 +18,35 @@ def client(tmp_path, monkeypatch):
     # 用占位文件模拟"已下载"的极速版模型
     (model_dir / "large-v3-turbo.pt").write_bytes(b"fake-model")
 
-    monkeypatch.setenv("AUDIO2SRT_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("AUDIO2SRT_MODEL_DIR", str(model_dir))
-    monkeypatch.delenv("AUDIO2SRT_KEEP_UPLOADS", raising=False)
-    monkeypatch.delenv("FFMPEG_PATH", raising=False)
-    monkeypatch.delenv("FFPROBE_PATH", raising=False)
-
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "server": {
+                    "host": "127.0.0.1",
+                    "port": 8000,
+                    "reload": False,
+                    "log_level": "info",
+                },
+                "paths": {
+                    "data_dir": str(data_dir),
+                    "model_dir": str(model_dir),
+                    "ffmpeg_path": None,
+                    "ffprobe_path": None,
+                },
+                "transcription": {
+                    "default_model": "large-v3-turbo",
+                    "max_upload_mb": 500,
+                    "max_workers": 1,
+                    "model_device": None,
+                    "keep_uploads": False,
+                },
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
     get_settings.cache_clear()
 
     from app.main import create_app
