@@ -45,15 +45,6 @@ async def create_transcription(
             description="转写类型：1=普通转写（默认），2=多人说话人分离转写",
         ),
     ] = 1,
-    num_speakers: Annotated[
-        int | None, Form(ge=1, le=16, description="（仅 type=2）精确指定说话人数量")
-    ] = None,
-    min_speakers: Annotated[
-        int | None, Form(ge=1, le=16, description="（仅 type=2）说话人数量下界")
-    ] = None,
-    max_speakers: Annotated[
-        int | None, Form(ge=1, le=16, description="（仅 type=2）说话人数量上界")
-    ] = None,
 ) -> TaskResponse:
     record = await _pipeline(request).submit(
         file,
@@ -61,9 +52,6 @@ async def create_transcription(
         language,
         output_filename,
         TranscriptionType(transcription_type),
-        num_speakers,
-        min_speakers,
-        max_speakers,
     )
     return TaskResponse.from_record(record)
 

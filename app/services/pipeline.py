@@ -63,9 +63,6 @@ class TranscriptionPipeline:
         language: str | None,
         output_filename: str | None,
         transcription_type: TranscriptionType = TranscriptionType.STANDARD,
-        num_speakers: int | None = None,
-        min_speakers: int | None = None,
-        max_speakers: int | None = None,
     ) -> TaskRecord:
         original_name = upload.filename or ""
 
@@ -112,9 +109,6 @@ class TranscriptionPipeline:
             type=transcription_type,
             model=target_model,
             language=normalized_language,
-            num_speakers=num_speakers,
-            min_speakers=min_speakers,
-            max_speakers=max_speakers,
             original_filename=original_name,
             stored_filename=stored_filename,
             output_filename=output_path.name,
@@ -179,13 +173,7 @@ class TranscriptionPipeline:
                 audio_duration_seconds=duration,
             )
             if record.type == TranscriptionType.SPEAKER_DIARIZATION:
-                turns = diarization.diarize(
-                    temp_audio,
-                    self._diarization_manager,
-                    num_speakers=record.num_speakers,
-                    min_speakers=record.min_speakers,
-                    max_speakers=record.max_speakers,
-                )
+                turns = diarization.diarize(temp_audio, self._diarization_manager)
                 speakers = {turn["speaker"] for turn in turns}
                 logger.info(
                     "说话人分离完成 task_id=%s turns=%d speakers=%d",

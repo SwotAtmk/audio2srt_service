@@ -37,9 +37,6 @@ class TaskRecord(BaseModel):
     type: TranscriptionType = TranscriptionType.STANDARD
     model: str
     language: str | None = None
-    num_speakers: int | None = None
-    min_speakers: int | None = None
-    max_speakers: int | None = None
     original_filename: str
     stored_filename: str
     output_filename: str | None = None
@@ -62,9 +59,6 @@ class TaskResponse(BaseModel):
     type: TranscriptionType
     model: str
     language: str | None
-    num_speakers: int | None
-    min_speakers: int | None
-    max_speakers: int | None
     original_filename: str
     output_filename: str | None
     progress: int
@@ -86,9 +80,6 @@ class TaskResponse(BaseModel):
             type=record.type,
             model=record.model,
             language=record.language,
-            num_speakers=record.num_speakers,
-            min_speakers=record.min_speakers,
-            max_speakers=record.max_speakers,
             original_filename=record.original_filename,
             output_filename=record.output_filename,
             progress=record.progress,

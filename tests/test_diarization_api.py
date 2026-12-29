@@ -21,7 +21,7 @@ def _upload(client, filename="demo.mp3", content=b"fake-audio-bytes", **form):
 def test_standard_type_does_not_call_diarization(client, fake_pipeline, monkeypatch, form):
     from app.services import diarization
 
-    def fail_diarize(audio_path, manager, **kwargs):
+    def fail_diarize(audio_path, manager):
         raise AssertionError("type=1 不应调用说话人分离")
 
     monkeypatch.setattr(diarization, "diarize", fail_diarize)
@@ -43,7 +43,7 @@ def test_standard_type_does_not_call_diarization(client, fake_pipeline, monkeypa
 def test_type_2_assigns_speakers(client, fake_pipeline, monkeypatch):
     from app.services import diarization
 
-    def fake_diarize(audio_path, manager, **kwargs):
+    def fake_diarize(audio_path, manager):
         return [
             {"start": 0.0, "end": 1.4, "speaker": "SPEAKER_00"},
             {"start": 1.4, "end": 4.0, "speaker": "SPEAKER_01"},
@@ -79,7 +79,7 @@ def test_type_2_diarization_failure_recorded(client, fake_pipeline, monkeypatch)
     from app.core.errors import ApiError, ErrorCode
     from app.services import diarization
 
-    def boom(audio_path, manager, **kwargs):
+    def boom(audio_path, manager):
         raise ApiError(ErrorCode.DIARIZATION_FAILED, "模拟说话人分离失败")
 
     monkeypatch.setattr(diarization, "diarize", boom)

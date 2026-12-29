@@ -172,38 +172,22 @@ def _extract_annotation(output: Any) -> Any:
     return output
 
 
-def diarize(
-    audio_path: Path,
-    manager: DiarizationManager,
-    num_speakers: int | None = None,
-    min_speakers: int | None = None,
-    max_speakers: int | None = None,
-) -> list[dict[str, Any]]:
+def diarize(audio_path: Path, manager: DiarizationManager) -> list[dict[str, Any]]:
     """对音频执行说话人分离，返回按时间排序的 ``[{start, end, speaker}]``。
 
-    ``num_speakers`` 精确指定说话人数量；``min_speakers``/``max_speakers`` 给出
-    上下界；都为空时由模型自动聚类。
+    说话人数量由 pyannote 自动聚类决定，无需人工指定。
     """
     pipeline = manager.get_pipeline()
 
-    import soundfile as sf
-    import torch
-
-    data, sample_rate = sf.read(str(audio_path), dtype="float32", always_2d=True)
-    waveform = torch.from_numpy(data.T.copy())
-
-    speaker_options: dict[str, Any] = {}
-    if num_speakers is not None:
-        speaker_options["num_speakers"] = num_speakers
-    else:
-        if min_speakers is not None:
-            speaker_options["min_speakers"] = min_speakers
-        if max_speakers is not None:
-            speaker_options["max_speakers"] = max_speakers
-
     try:
+        import soundfile as sf
+        import torch
+
+        data, sample_rate = sf.read(str(audio_path), dtype="float32", always_2d=True)
+        waveform = torch.from_numpy(data.T.copy())
+
         with manager.inference_lock:
-            output = pipeline({"waveform": waveform, "sample_rate": sample_rate}, **speaker_options)
+            output = pipeline({"waveform": waveform, "sample_rate": sample_rate})
     except ApiError:
         raise
     except Exception as exc:

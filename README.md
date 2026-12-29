@@ -180,16 +180,10 @@ curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
   -F "file=@demo.mp3" \
   -F "model=large-v3-turbo"
 
-# 多人说话人分离转写（type=2）
+# 多人说话人分离转写（type=2，说话人数量全自动识别）
 curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
   -F "file=@meeting.mp3" \
   -F "type=2"
-
-# 指定说话人数量范围（两人对话推荐）
-curl -X POST http://127.0.0.1:8000/api/v1/transcriptions \
-  -F "file=@meeting.mp3" \
-  -F "type=2" \
-  -F "min_speakers=2"
 
 # 查询（task_id 来自上一步响应）
 curl http://127.0.0.1:8000/api/v1/transcriptions/<task_id>
@@ -201,10 +195,7 @@ curl -OJ http://127.0.0.1:8000/api/v1/transcriptions/<task_id>/srt
 - 任务状态：`queued → extracting → transcribing → writing → completed / failed`
 - 进度为阶段式（`0/5/15/95/100`）：openai-whisper 不提供转写中的细粒度回调
 - `type=2` 的 SRT 文本带说话人前缀，例如 `[SPEAKER_00] 你好……`；字幕段与所有
-  说话人时间段都没有重叠时标注 `[UNKNOWN]`
-- `type=2` 可选参数 `num_speakers`（精确指定人数）、`min_speakers`/`max_speakers`
-  （数量上下界，1–16）；两人对话且音色相似导致自动聚类只分出 1 人时，
-  传 `min_speakers=2` 即可强制分离
+  说话人时间段都没有重叠时标注 `[UNKNOWN]`；说话人数量由模型全自动识别，无需传参
 - 详细参数、响应示例与错误码：[接口文档](audio2srt-api.md)
 
 ## 测试
