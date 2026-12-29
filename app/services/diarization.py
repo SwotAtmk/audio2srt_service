@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -125,8 +126,14 @@ class DiarizationManager:
             except Exception as exc:
                 raise ApiError(
                     ErrorCode.DIARIZATION_MODEL_LOAD_FAILED,
-                    "无法导入 pyannote.audio，请先执行 pip install -r requirements.txt",
-                    details={"error": str(exc)},
+                    f"无法导入 pyannote.audio（{type(exc).__name__}: {exc}），"
+                    "请确认运行服务的 Python 环境已安装 torch/torchaudio/torchcodec 与 pyannote.audio",
+                    details={
+                        "error": str(exc),
+                        "python": sys.executable,
+                        "hint": "若已安装仍报错，说明服务进程使用的不是该环境，"
+                        "请用 python -c \"from pyannote.audio import Pipeline\" 在启动服务的同一环境验证",
+                    },
                 ) from exc
 
             # oneDNN(mkldnn) 在 Apple Silicon + CPU 上创建 conv primitive 会报
