@@ -5,9 +5,12 @@ python-multipart
 pydantic
 pyyaml
 openai-whisper
-pyannote.audio
+pyannote.audio>=4.0
 modelscope
 soundfile
+torch>=2.8
+torchaudio>=2.8
+torchcodec>=0.7
 
 # 开发/测试依赖
 pytest
